@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-config
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+data:
+  # Database configuration
+  database-host: {{ .Values.config.databaseHost | quote }}
+  database-port: {{ .Values.config.databasePort | quote }}
+  
+  # Redis configuration
+  redis-host: {{ .Values.config.redisHost | quote }}
+  redis-port: {{ .Values.config.redisPort | quote }}
+  
+  # Storage configuration
+  storage-type: {{ .Values.config.storageType | quote }}
+  
+  # AWS configuration
+  aws-region: {{ .Values.config.awsRegion | default "us-east-1" | quote }}

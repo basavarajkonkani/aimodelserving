@@ -1,0 +1,109 @@
+# Production environment overrides
+
+frontend:
+  replicaCount: 3
+  image:
+    tag: stable
+    pullPolicy: Always
+  autoscaling:
+    minReplicas: 3
+    maxReplicas: 10
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+backend:
+  replicaCount: 5
+  image:
+    tag: stable
+    pullPolicy: Always
+  autoscaling:
+    minReplicas: 5
+    maxReplicas: 20
+  resources:
+    requests:
+      cpu: 1000m
+      memory: 2Gi
+    limits:
+      cpu: 4000m
+      memory: 8Gi
+  config:
+    logLevel: INFO
+    storageType: s3
+
+bentoml:
+  replicaCount: 3
+  image:
+    tag: stable
+    pullPolicy: Always
+  autoscaling:
+    minReplicas: 3
+    maxReplicas: 50
+  resources:
+    requests:
+      cpu: 2000m
+      memory: 4Gi
+    limits:
+      cpu: 8000m
+      memory: 16Gi
+  gpu:
+    enabled: true
+
+postgresql:
+  primary:
+    persistence:
+      size: 100Gi
+    resources:
+      requests:
+        cpu: 1000m
+        memory: 2Gi
+      limits:
+        cpu: 4000m
+        memory: 8Gi
+  readReplicas:
+    replicaCount: 2
+    persistence:
+      size: 100Gi
+
+redis:
+  master:
+    persistence:
+      size: 20Gi
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: 2000m
+        memory: 4Gi
+  replica:
+    replicaCount: 2
+
+ingress:
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/rate-limit: "1000"
+  hosts:
+    - host: app.mlplatform.com
+      paths:
+        - path: /
+          pathType: Prefix
+          service: frontend
+    - host: api.mlplatform.com
+      paths:
+        - path: /
+          pathType: Prefix
+          service: backend
+  tls:
+    - secretName: ml-platform-prod-tls
+      hosts:
+        - app.mlplatform.com
+        - api.mlplatform.com
+
+config:
+  storageType: s3
+  awsRegion: us-east-1

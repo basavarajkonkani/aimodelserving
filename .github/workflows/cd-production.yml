@@ -1,0 +1,514 @@
+name: CD - Production Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag to deploy (e.g., v1.2.3)'
+        required: true
+        type: string
+      deployment_strategy:
+        description: 'Deployment strategy'
+        required: true
+        type: choice
+        options:
+          - blue-green
+          - rolling
+        default: blue-green
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ${{ github.repository }}
+
+jobs:
+  validate-staging:
+    name: Validate Staging Performance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install k6
+        run: |
+          sudo gpg -k
+          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update
+          sudo apt-get install k6
+
+      - name: Run load tests against staging
+        env:
+          K6_CLOUD_TOKEN: ${{ secrets.K6_CLOUD_TOKEN }}
+          STAGING_API_URL: https://staging-api.mlplatform.com
+          JWT_TOKEN: ${{ secrets.STAGING_JWT_TOKEN }}
+        run: |
+          cd backend/tests
+          k6 run k6_load_test.js \
+            --env API_URL=$STAGING_API_URL \
+            --env JWT_TOKEN=$JWT_TOKEN \
+            --out json=staging-load-test-results.json
+
+      - name: Upload load test results
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-load-test-results
+          path: backend/tests/staging-load-test-results.json
+          retention-days: 30
+
+      - name: Download baseline performance metrics
+        run: |
+          # Download baseline from previous successful production deployment
+          # This would typically come from a storage bucket or artifact repository
+          echo '{"metrics":{"http_req_duration":{"p(95)":450},"http_req_failed":{"rate":0.005}}}' > baseline.json
+
+      - name: Validate performance against baseline
+        run: |
+          python3 << 'EOF'
+          import json
+          import sys
+
+          with open('backend/tests/staging-load-test-results.json') as f:
+              results = json.load(f)
+          
+          with open('baseline.json') as f:
+              baseline = json.load(f)
+          
+          # Extract p95 latency from k6 results
+          p95_latency = results.get('metrics', {}).get('http_req_duration', {}).get('values', {}).get('p(95)', 0)
+          baseline_p95 = baseline['metrics']['http_req_duration']['p(95)']
+          
+          # Calculate degradation
+          if baseline_p95 > 0:
+              degradation = (p95_latency - baseline_p95) / baseline_p95
+          else:
+              degradation = 0
+          
+          print(f"Current p95 latency: {p95_latency}ms")
+          print(f"Baseline p95 latency: {baseline_p95}ms")
+          print(f"Degradation: {degradation*100:.1f}%")
+          
+          if degradation > 0.20:
+              print(f"ERROR: Performance degraded by {degradation*100:.1f}% (threshold: 20%)")
+              sys.exit(1)
+          
+          print("Performance validation passed")
+          EOF
+
+  push-production-images:
+    name: Push Production Images
+    runs-on: ubuntu-latest
+    needs: validate-staging
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata for backend
+        id: meta-backend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/backend
+          tags: |
+            type=semver,pattern={{version}},value=${{ inputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version }}
+            type=raw,value=production-latest
+            type=sha,prefix=prod-
+
+      - name: Build and push backend image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta-backend.outputs.tags }}
+          labels: ${{ steps.meta-backend.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Extract metadata for frontend
+        id: meta-frontend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/frontend
+          tags: |
+            type=semver,pattern={{version}},value=${{ inputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version }}
+            type=raw,value=production-latest
+            type=sha,prefix=prod-
+
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta-frontend.outputs.tags }}
+          labels: ${{ steps.meta-frontend.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Extract metadata for bentoml
+        id: meta-bentoml
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/bentoml
+          tags: |
+            type=semver,pattern={{version}},value=${{ inputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version }}
+            type=raw,value=production-latest
+            type=sha,prefix=prod-
+
+      - name: Build and push bentoml image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile.bentoml
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta-bentoml.outputs.tags }}
+          labels: ${{ steps.meta-bentoml.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-production-blue-green:
+    name: Deploy to Production (Blue-Green)
+    runs-on: ubuntu-latest
+    needs: push-production-images
+    if: inputs.deployment_strategy == 'blue-green'
+    environment:
+      name: production
+      url: https://mlplatform.com
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: 'v1.28.0'
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: 'v3.13.0'
+
+      - name: Configure kubectl for production cluster
+        run: |
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.PRODUCTION_KUBECONFIG }}" | base64 -d > $HOME/.kube/config
+          kubectl config use-context production
+
+      - name: Determine current active environment
+        id: current-env
+        run: |
+          # Check which environment is currently active (blue or green)
+          ACTIVE=$(kubectl get service ml-platform-backend-active -n ml-platform-production -o jsonpath='{.spec.selector.slot}' 2>/dev/null || echo "blue")
+          if [ "$ACTIVE" == "blue" ]; then
+            echo "active=blue" >> $GITHUB_OUTPUT
+            echo "target=green" >> $GITHUB_OUTPUT
+          else
+            echo "active=green" >> $GITHUB_OUTPUT
+            echo "target=blue" >> $GITHUB_OUTPUT
+          fi
+          echo "Current active: $ACTIVE, deploying to: ${ACTIVE == 'blue' && echo 'green' || echo 'blue'}"
+
+      - name: Deploy to target environment
+        run: |
+          helm upgrade --install ml-platform-${{ steps.current-env.outputs.target }} ./helm \
+            --namespace ml-platform-production \
+            --create-namespace \
+            --values ./helm/values-prod.yaml \
+            --set backend.image.tag=${{ inputs.version }} \
+            --set frontend.image.tag=${{ inputs.version }} \
+            --set bentoml.image.tag=${{ inputs.version }} \
+            --set backend.image.repository=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/backend \
+            --set frontend.image.repository=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/frontend \
+            --set bentoml.image.repository=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/bentoml \
+            --set deployment.slot=${{ steps.current-env.outputs.target }} \
+            --wait \
+            --timeout 10m
+
+      - name: Wait for deployment rollout
+        run: |
+          kubectl rollout status deployment/ml-platform-backend-${{ steps.current-env.outputs.target }} -n ml-platform-production --timeout=5m
+          kubectl rollout status deployment/ml-platform-frontend-${{ steps.current-env.outputs.target }} -n ml-platform-production --timeout=5m
+
+      - name: Run smoke tests on target environment
+        run: |
+          # Test the new deployment before switching traffic
+          BACKEND_IP=$(kubectl get service ml-platform-backend-${{ steps.current-env.outputs.target }} -n ml-platform-production -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+          
+          response=$(curl -s -o /dev/null -w "%{http_code}" http://$BACKEND_IP:8000/health)
+          if [ $response -ne 200 ]; then
+            echo "Health check failed on target environment"
+            exit 1
+          fi
+          echo "Smoke tests passed on target environment"
+
+      - name: Switch traffic to target environment
+        run: |
+          # Update the active service selector to point to the new environment
+          kubectl patch service ml-platform-backend-active -n ml-platform-production -p '{"spec":{"selector":{"slot":"${{ steps.current-env.outputs.target }}"}}}'
+          kubectl patch service ml-platform-frontend-active -n ml-platform-production -p '{"spec":{"selector":{"slot":"${{ steps.current-env.outputs.target }}"}}}'
+          echo "Traffic switched to ${{ steps.current-env.outputs.target }} environment"
+
+      - name: Monitor new deployment
+        run: |
+          echo "Monitoring deployment for 5 minutes..."
+          sleep 300
+          
+          # Check for errors in the new deployment
+          ERROR_COUNT=$(kubectl logs -n ml-platform-production -l slot=${{ steps.current-env.outputs.target }} --tail=1000 | grep -i error | wc -l)
+          if [ $ERROR_COUNT -gt 50 ]; then
+            echo "High error count detected: $ERROR_COUNT errors"
+            exit 1
+          fi
+          echo "Deployment monitoring completed successfully"
+
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          echo "Deployment failed, rolling back..."
+          kubectl patch service ml-platform-backend-active -n ml-platform-production -p '{"spec":{"selector":{"slot":"${{ steps.current-env.outputs.active }}"}}}'
+          kubectl patch service ml-platform-frontend-active -n ml-platform-production -p '{"spec":{"selector":{"slot":"${{ steps.current-env.outputs.active }}"}}}'
+          echo "Rollback completed, traffic restored to ${{ steps.current-env.outputs.active }}"
+          exit 1
+
+  deploy-production-rolling:
+    name: Deploy to Production (Rolling)
+    runs-on: ubuntu-latest
+    needs: push-production-images
+    if: inputs.deployment_strategy == 'rolling'
+    environment:
+      name: production
+      url: https://mlplatform.com
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: 'v1.28.0'
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: 'v3.13.0'
+
+      - name: Configure kubectl for production cluster
+        run: |
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.PRODUCTION_KUBECONFIG }}" | base64 -d > $HOME/.kube/config
+          kubectl config use-context production
+
+      - name: Save current deployment for rollback
+        run: |
+          helm get values ml-platform -n ml-platform-production > previous-values.yaml
+          kubectl get deployment ml-platform-backend -n ml-platform-production -o yaml > previous-backend-deployment.yaml
+          kubectl get deployment ml-platform-frontend -n ml-platform-production -o yaml > previous-frontend-deployment.yaml
+
+      - name: Upload rollback artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rollback-artifacts
+          path: |
+            previous-values.yaml
+            previous-backend-deployment.yaml
+            previous-frontend-deployment.yaml
+          retention-days: 7
+
+      - name: Deploy with rolling update
+        run: |
+          helm upgrade --install ml-platform ./helm \
+            --namespace ml-platform-production \
+            --create-namespace \
+            --values ./helm/values-prod.yaml \
+            --set backend.image.tag=${{ inputs.version }} \
+            --set frontend.image.tag=${{ inputs.version }} \
+            --set bentoml.image.tag=${{ inputs.version }} \
+            --set backend.image.repository=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/backend \
+            --set frontend.image.repository=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/frontend \
+            --set bentoml.image.repository=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/bentoml \
+            --wait \
+            --timeout 10m
+
+      - name: Wait for deployment rollout
+        run: |
+          kubectl rollout status deployment/ml-platform-backend -n ml-platform-production --timeout=5m
+          kubectl rollout status deployment/ml-platform-frontend -n ml-platform-production --timeout=5m
+
+      - name: Monitor deployment health
+        run: |
+          echo "Monitoring deployment for 5 minutes..."
+          sleep 300
+          
+          # Check pod status
+          FAILED_PODS=$(kubectl get pods -n ml-platform-production -l app=ml-platform --field-selector=status.phase!=Running --no-headers | wc -l)
+          if [ $FAILED_PODS -gt 0 ]; then
+            echo "Found $FAILED_PODS failed pods"
+            kubectl get pods -n ml-platform-production -l app=ml-platform
+            exit 1
+          fi
+          
+          # Check error logs
+          ERROR_COUNT=$(kubectl logs -n ml-platform-production -l app=ml-platform --tail=1000 | grep -i error | wc -l)
+          if [ $ERROR_COUNT -gt 50 ]; then
+            echo "High error count detected: $ERROR_COUNT errors"
+            exit 1
+          fi
+          
+          echo "Deployment health check passed"
+
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          echo "Deployment failed, initiating rollback..."
+          helm rollback ml-platform -n ml-platform-production
+          kubectl rollout status deployment/ml-platform-backend -n ml-platform-production --timeout=5m
+          kubectl rollout status deployment/ml-platform-frontend -n ml-platform-production --timeout=5m
+          echo "Rollback completed"
+          exit 1
+
+  post-deployment-tests:
+    name: Post-Deployment Validation
+    runs-on: ubuntu-latest
+    needs: [deploy-production-blue-green, deploy-production-rolling]
+    if: always() && (needs.deploy-production-blue-green.result == 'success' || needs.deploy-production-rolling.result == 'success')
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run production smoke tests
+        run: |
+          response=$(curl -s -o /dev/null -w "%{http_code}" https://api.mlplatform.com/health)
+          if [ $response -ne 200 ]; then
+            echo "Production health check failed"
+            exit 1
+          fi
+          
+          response=$(curl -s -o /dev/null -w "%{http_code}" https://mlplatform.com)
+          if [ $response -ne 200 ]; then
+            echo "Production frontend check failed"
+            exit 1
+          fi
+          
+          echo "Production smoke tests passed"
+
+      - name: Verify deployment version
+        run: |
+          VERSION=$(curl -s https://api.mlplatform.com/version | jq -r '.version')
+          if [ "$VERSION" != "${{ inputs.version }}" ]; then
+            echo "Version mismatch: expected ${{ inputs.version }}, got $VERSION"
+            exit 1
+          fi
+          echo "Version verification passed: $VERSION"
+
+  notify-production:
+    name: Send Production Deployment Notification
+    runs-on: ubuntu-latest
+    needs: [deploy-production-blue-green, deploy-production-rolling, post-deployment-tests]
+    if: always()
+    steps:
+      - name: Determine deployment status
+        id: status
+        run: |
+          if [ "${{ needs.post-deployment-tests.result }}" == "success" ]; then
+            echo "status=success" >> $GITHUB_OUTPUT
+            echo "color=good" >> $GITHUB_OUTPUT
+            echo "message=Production deployment completed successfully" >> $GITHUB_OUTPUT
+          else
+            echo "status=failure" >> $GITHUB_OUTPUT
+            echo "color=danger" >> $GITHUB_OUTPUT
+            echo "message=Production deployment failed or rolled back" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Send Slack notification
+        if: vars.SLACK_WEBHOOK_URL != ''
+        uses: slackapi/slack-github-action@v1
+        with:
+          payload: |
+            {
+              "text": "${{ steps.status.outputs.message }}",
+              "attachments": [
+                {
+                  "color": "${{ steps.status.outputs.color }}",
+                  "fields": [
+                    {
+                      "title": "Environment",
+                      "value": "Production",
+                      "short": true
+                    },
+                    {
+                      "title": "Version",
+                      "value": "${{ inputs.version }}",
+                      "short": true
+                    },
+                    {
+                      "title": "Strategy",
+                      "value": "${{ inputs.deployment_strategy }}",
+                      "short": true
+                    },
+                    {
+                      "title": "Status",
+                      "value": "${{ steps.status.outputs.status }}",
+                      "short": true
+                    },
+                    {
+                      "title": "Deployed by",
+                      "value": "${{ github.actor }}",
+                      "short": true
+                    },
+                    {
+                      "title": "URL",
+                      "value": "https://mlplatform.com",
+                      "short": false
+                    }
+                  ]
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
+
+      - name: Send email notification
+        if: vars.NOTIFICATION_EMAIL != ''
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.MAIL_SERVER }}
+          server_port: ${{ secrets.MAIL_PORT }}
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "Production Deployment ${{ steps.status.outputs.status }}: ${{ inputs.version }}"
+          to: ${{ vars.NOTIFICATION_EMAIL }}
+          from: "GitHub Actions <noreply@github.com>"
+          body: |
+            Production deployment ${{ steps.status.outputs.status }}
+            
+            Version: ${{ inputs.version }}
+            Strategy: ${{ inputs.deployment_strategy }}
+            Deployed by: ${{ github.actor }}
+            
+            Production URL: https://mlplatform.com
+            Workflow Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

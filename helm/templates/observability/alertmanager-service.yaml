@@ -1,0 +1,19 @@
+{{- if .Values.observability.alertmanager.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-alertmanager
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app: alertmanager
+spec:
+  type: {{ .Values.observability.alertmanager.service.type }}
+  ports:
+    - port: {{ .Values.observability.alertmanager.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "ml-platform.selectorLabels" . | nindent 4 }}
+    app: alertmanager
+{{- end }}

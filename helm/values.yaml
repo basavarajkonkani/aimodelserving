@@ -1,0 +1,507 @@
+# Default values for ml-platform
+# This is a YAML-formatted file.
+
+global:
+  storageClass: ""
+  imagePullSecrets: []
+
+# Frontend configuration
+frontend:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: ml-platform/frontend
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 80
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 70
+  nginx:
+    clientMaxBodySize: 5g
+    proxyReadTimeout: 300s
+    proxyConnectTimeout: 60s
+
+# Backend configuration
+backend:
+  enabled: true
+  replicaCount: 3
+  image:
+    repository: ml-platform/backend
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 8000
+    targetPort: 8000
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+  healthCheck:
+    liveness:
+      path: /health
+      initialDelaySeconds: 30
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    readiness:
+      path: /ready
+      initialDelaySeconds: 10
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+  config:
+    storageType: s3
+    logLevel: INFO
+    jwtExpirationHours: 24
+    maxModelSizeGB: 5
+    inferenceTimeoutSeconds: 5
+
+# BentoML service configuration
+bentoml:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: ml-platform/bentoml
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 3000
+    targetPort: 3000
+  resources:
+    requests:
+      cpu: 1000m
+      memory: 2Gi
+    limits:
+      cpu: 4000m
+      memory: 8Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 20
+    customMetrics:
+      - type: Pods
+        pods:
+          metric:
+            name: bentoml_request_queue_length
+          target:
+            type: AverageValue
+            averageValue: "10"
+  gpu:
+    enabled: false
+    nodeSelector:
+      accelerator: nvidia-tesla-t4
+    tolerations:
+      - key: nvidia.com/gpu
+        operator: Exists
+        effect: NoSchedule
+  workers: 4
+  ompThreads: 2
+  canary:
+    enabled: false
+    replicaCount: 1
+    version: "canary"
+    image:
+      repository: ml-platform/bentoml
+      tag: canary
+    stableWeight: 90
+    canaryWeight: 10
+
+# Istio configuration for canary deployments
+istio:
+  enabled: false
+
+# PostgreSQL configuration (using Bitnami chart)
+postgresql:
+  enabled: true
+  auth:
+    username: mlplatform
+    password: changeme
+    database: mlserving
+  primary:
+    persistence:
+      enabled: true
+      size: 20Gi
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+
+# Redis configuration (using Bitnami chart)
+redis:
+  enabled: true
+  auth:
+    enabled: true
+    password: changeme
+  master:
+    persistence:
+      enabled: true
+      size: 8Gi
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+
+# Ingress configuration
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "5g"
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+  hosts:
+    - host: app.mlplatform.com
+      paths:
+        - path: /
+          pathType: Prefix
+          service: frontend
+    - host: api.mlplatform.com
+      paths:
+        - path: /
+          pathType: Prefix
+          service: backend
+  tls:
+    - secretName: ml-platform-tls
+      hosts:
+        - app.mlplatform.com
+        - api.mlplatform.com
+
+# Secrets configuration
+secrets:
+  jwtSecret: changeme-jwt-secret-key
+  oauthClientId: ""
+  oauthClientSecret: ""
+  awsAccessKeyId: ""
+  awsSecretAccessKey: ""
+  s3BucketName: ml-models
+
+# ConfigMap configuration
+config:
+  databaseHost: ml-platform-postgresql
+  databasePort: 5432
+  redisHost: ml-platform-redis-master
+  redisPort: 6379
+  storageType: s3
+  awsRegion: us-east-1
+
+# ServiceAccount configuration
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ml-platform-sa
+
+# RBAC configuration
+rbac:
+  create: true
+
+# Observability stack configuration
+observability:
+  # Loki for log aggregation
+  loki:
+    enabled: true
+    image:
+      repository: grafana/loki
+      tag: 2.9.3
+      pullPolicy: IfNotPresent
+    service:
+      type: ClusterIP
+      port: 3100
+    persistence:
+      enabled: true
+      size: 50Gi
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+    config:
+      auth_enabled: false
+      server:
+        http_listen_port: 3100
+      ingester:
+        lifecycler:
+          ring:
+            kvstore:
+              store: inmemory
+            replication_factor: 1
+        chunk_idle_period: 5m
+        chunk_retain_period: 30s
+      schema_config:
+        configs:
+          - from: 2023-01-01
+            store: boltdb-shipper
+            object_store: filesystem
+            schema: v11
+            index:
+              prefix: index_
+              period: 24h
+      storage_config:
+        boltdb_shipper:
+          active_index_directory: /loki/index
+          cache_location: /loki/cache
+          shared_store: filesystem
+        filesystem:
+          directory: /loki/chunks
+      limits_config:
+        retention_period: 720h  # 30 days
+        enforce_metric_name: false
+        reject_old_samples: true
+        reject_old_samples_max_age: 168h
+  
+  # Promtail for log collection
+  promtail:
+    enabled: true
+    image:
+      repository: grafana/promtail
+      tag: 2.9.3
+      pullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+    config:
+      server:
+        http_listen_port: 9080
+      positions:
+        filename: /tmp/positions.yaml
+      clients:
+        - url: http://{{ .Release.Name }}-loki:3100/loki/api/v1/push
+      scrape_configs:
+        - job_name: kubernetes-pods
+          kubernetes_sd_configs:
+            - role: pod
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_label_app]
+              target_label: app
+            - source_labels: [__meta_kubernetes_namespace]
+              target_label: namespace
+            - source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
+            - source_labels: [__meta_kubernetes_pod_container_name]
+              target_label: container
+  
+  # Prometheus for metrics
+  prometheus:
+    enabled: true
+    image:
+      repository: prom/prometheus
+      tag: v2.48.0
+      pullPolicy: IfNotPresent
+    service:
+      type: ClusterIP
+      port: 9090
+    persistence:
+      enabled: true
+      size: 50Gi
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: 2000m
+        memory: 4Gi
+    config:
+      global:
+        scrape_interval: 15s
+        evaluation_interval: 15s
+      scrape_configs:
+        - job_name: 'backend'
+          kubernetes_sd_configs:
+            - role: pod
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_label_app]
+              action: keep
+              regex: backend
+            - source_labels: [__meta_kubernetes_pod_ip]
+              target_label: __address__
+              replacement: '$1:8000'
+        - job_name: 'bentoml'
+          kubernetes_sd_configs:
+            - role: pod
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_label_app]
+              action: keep
+              regex: bentoml
+            - source_labels: [__meta_kubernetes_pod_ip]
+              target_label: __address__
+              replacement: '$1:3000'
+  
+  # Grafana for visualization
+  grafana:
+    enabled: true
+    image:
+      repository: grafana/grafana
+      tag: 10.2.2
+      pullPolicy: IfNotPresent
+    service:
+      type: ClusterIP
+      port: 3000
+    persistence:
+      enabled: true
+      size: 10Gi
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+    adminPassword: changeme
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        url: http://{{ .Release.Name }}-prometheus:9090
+        access: proxy
+        isDefault: true
+      - name: Loki
+        type: loki
+        url: http://{{ .Release.Name }}-loki:3100
+        access: proxy
+  
+  # Tempo for distributed tracing
+  tempo:
+    enabled: true
+    image:
+      repository: grafana/tempo
+      tag: 2.3.1
+      pullPolicy: IfNotPresent
+    service:
+      type: ClusterIP
+      port: 3200
+      otlpGrpcPort: 4317
+      otlpHttpPort: 4318
+    persistence:
+      enabled: true
+      size: 30Gi
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+    config:
+      server:
+        http_listen_port: 3200
+      distributor:
+        receivers:
+          otlp:
+            protocols:
+              grpc:
+                endpoint: 0.0.0.0:4317
+              http:
+                endpoint: 0.0.0.0:4318
+      storage:
+        trace:
+          backend: local
+          local:
+            path: /var/tempo/traces
+      compactor:
+        compaction:
+          block_retention: 720h  # 30 days
+  
+  # Alertmanager for alert routing and notifications
+  alertmanager:
+    enabled: true
+    image:
+      repository: prom/alertmanager
+      tag: v0.26.0
+      pullPolicy: IfNotPresent
+    service:
+      type: ClusterIP
+      port: 9093
+    persistence:
+      enabled: true
+      size: 5Gi
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+    config:
+      global:
+        resolve_timeout: 5m
+      route:
+        group_by: ['alertname', 'cluster', 'service']
+        group_wait: 10s
+        group_interval: 10s
+        repeat_interval: 12h
+        receiver: 'default'
+        routes:
+          - match:
+              severity: critical
+            receiver: 'critical'
+            continue: true
+          - match:
+              severity: warning
+            receiver: 'warning'
+      receivers:
+        - name: 'default'
+          webhook_configs:
+            - url: 'http://localhost:5001/'
+        - name: 'critical'
+          # Slack configuration (example)
+          # slack_configs:
+          #   - api_url: 'YOUR_SLACK_WEBHOOK_URL'
+          #     channel: '#alerts-critical'
+          #     title: 'Critical Alert: {{ .GroupLabels.alertname }}'
+          #     text: '{{ range .Alerts }}{{ .Annotations.description }}{{ end }}'
+          # PagerDuty configuration (example)
+          # pagerduty_configs:
+          #   - service_key: 'YOUR_PAGERDUTY_SERVICE_KEY'
+          # Email configuration (example)
+          email_configs:
+            - to: 'alerts@example.com'
+              from: 'alertmanager@mlplatform.com'
+              smarthost: 'smtp.example.com:587'
+              auth_username: 'alertmanager@mlplatform.com'
+              auth_password: 'changeme'
+              headers:
+                Subject: 'CRITICAL: {{ .GroupLabels.alertname }}'
+        - name: 'warning'
+          email_configs:
+            - to: 'warnings@example.com'
+              from: 'alertmanager@mlplatform.com'
+              smarthost: 'smtp.example.com:587'
+              auth_username: 'alertmanager@mlplatform.com'
+              auth_password: 'changeme'
+              headers:
+                Subject: 'WARNING: {{ .GroupLabels.alertname }}'

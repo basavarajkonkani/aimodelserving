@@ -1,0 +1,62 @@
+Thank you for installing {{ .Chart.Name }}!
+
+Your release is named {{ .Release.Name }}.
+
+To learn more about the release, try:
+
+  $ helm status {{ .Release.Name }} -n {{ .Release.Namespace }}
+  $ helm get all {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+{{- if .Values.ingress.enabled }}
+
+The application is accessible at:
+
+{{- range .Values.ingress.hosts }}
+  {{- if eq .service "frontend" }}
+  Frontend: https://{{ .host }}
+  {{- else if eq .service "backend" }}
+  Backend API: https://{{ .host }}
+  {{- end }}
+{{- end }}
+
+{{- else }}
+
+Get the application URL by running these commands:
+
+  Frontend:
+  export POD_NAME=$(kubectl get pods -n {{ .Release.Namespace }} -l "app.kubernetes.io/component=frontend" -o jsonpath="{.items[0].metadata.name}")
+  kubectl port-forward -n {{ .Release.Namespace }} $POD_NAME 3000:80
+  echo "Visit http://127.0.0.1:3000"
+
+  Backend:
+  export POD_NAME=$(kubectl get pods -n {{ .Release.Namespace }} -l "app.kubernetes.io/component=backend" -o jsonpath="{.items[0].metadata.name}")
+  kubectl port-forward -n {{ .Release.Namespace }} $POD_NAME 8000:8000
+  echo "Visit http://127.0.0.1:8000"
+
+{{- end }}
+
+IMPORTANT: Before using the application, ensure you have:
+
+1. Updated the default passwords in your values file:
+   - postgresql.auth.password
+   - redis.auth.password
+   - secrets.jwtSecret
+
+2. Configured your storage backend:
+   {{- if eq .Values.config.storageType "s3" }}
+   - AWS credentials are set in secrets
+   - S3 bucket exists and is accessible
+   {{- else }}
+   - Local storage is configured (not recommended for production)
+   {{- end }}
+
+3. Created an admin user:
+   kubectl exec -it -n {{ .Release.Namespace }} deployment/{{ include "ml-platform.fullname" . }}-backend -- python create_admin.py
+
+To check the status of your deployment:
+
+  $ kubectl get pods -n {{ .Release.Namespace }}
+  $ kubectl get hpa -n {{ .Release.Namespace }}
+  $ kubectl get ingress -n {{ .Release.Namespace }}
+
+For more information, see the README.md file in the chart directory.

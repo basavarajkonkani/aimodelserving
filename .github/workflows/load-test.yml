@@ -1,0 +1,428 @@
+name: Load Testing
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: 'Target environment for load testing'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+        default: staging
+      duration:
+        description: 'Test duration in minutes'
+        required: true
+        type: number
+        default: 5
+      concurrent_users:
+        description: 'Number of concurrent users'
+        required: true
+        type: number
+        default: 1000
+  schedule:
+    # Run load tests daily at 2 AM UTC against staging
+    - cron: '0 2 * * *'
+
+env:
+  K6_VERSION: '0.47.0'
+
+jobs:
+  load-test:
+    name: Execute Load Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install k6
+        run: |
+          sudo gpg -k
+          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update
+          sudo apt-get install k6
+
+      - name: Set environment variables
+        id: env
+        run: |
+          if [ "${{ inputs.target_environment }}" == "production" ]; then
+            echo "api_url=https://api.mlplatform.com" >> $GITHUB_OUTPUT
+            echo "jwt_token=${{ secrets.PRODUCTION_JWT_TOKEN }}" >> $GITHUB_OUTPUT
+          else
+            echo "api_url=https://staging-api.mlplatform.com" >> $GITHUB_OUTPUT
+            echo "jwt_token=${{ secrets.STAGING_JWT_TOKEN }}" >> $GITHUB_OUTPUT
+          fi
+          
+          # For scheduled runs, use staging
+          if [ "${{ github.event_name }}" == "schedule" ]; then
+            echo "api_url=https://staging-api.mlplatform.com" >> $GITHUB_OUTPUT
+            echo "jwt_token=${{ secrets.STAGING_JWT_TOKEN }}" >> $GITHUB_OUTPUT
+            echo "duration=5" >> $GITHUB_OUTPUT
+            echo "concurrent_users=1000" >> $GITHUB_OUTPUT
+          else
+            echo "duration=${{ inputs.duration }}" >> $GITHUB_OUTPUT
+            echo "concurrent_users=${{ inputs.concurrent_users }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Run k6 load test
+        env:
+          API_URL: ${{ steps.env.outputs.api_url }}
+          JWT_TOKEN: ${{ steps.env.outputs.jwt_token }}
+          DURATION: ${{ steps.env.outputs.duration }}
+          CONCURRENT_USERS: ${{ steps.env.outputs.concurrent_users }}
+        run: |
+          cd backend/tests
+          k6 run k6_load_test.js \
+            --env API_URL=$API_URL \
+            --env JWT_TOKEN=$JWT_TOKEN \
+            --env DURATION=${DURATION}m \
+            --env CONCURRENT_USERS=$CONCURRENT_USERS \
+            --out json=load-test-results.json \
+            --summary-export=load-test-summary.json
+
+      - name: Upload raw results
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-results-${{ github.run_number }}
+          path: |
+            backend/tests/load-test-results.json
+            backend/tests/load-test-summary.json
+          retention-days: 90
+
+  analyze-results:
+    name: Analyze Load Test Results
+    runs-on: ubuntu-latest
+    needs: load-test
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download test results
+        uses: actions/download-artifact@v4
+        with:
+          name: load-test-results-${{ github.run_number }}
+          path: ./results
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+
+      - name: Install dependencies
+        run: |
+          pip install jinja2 matplotlib pandas
+
+      - name: Generate performance report
+        run: |
+          python3 << 'EOF'
+          import json
+          import sys
+          from datetime import datetime
+
+          # Load test results
+          with open('results/load-test-summary.json') as f:
+              summary = json.load(f)
+
+          # Extract key metrics
+          metrics = summary.get('metrics', {})
+          
+          http_req_duration = metrics.get('http_req_duration', {})
+          http_req_failed = metrics.get('http_req_failed', {})
+          http_reqs = metrics.get('http_reqs', {})
+          iterations = metrics.get('iterations', {})
+          
+          # Calculate metrics
+          p50_latency = http_req_duration.get('values', {}).get('p(50)', 0)
+          p95_latency = http_req_duration.get('values', {}).get('p(95)', 0)
+          p99_latency = http_req_duration.get('values', {}).get('p(99)', 0)
+          avg_latency = http_req_duration.get('values', {}).get('avg', 0)
+          max_latency = http_req_duration.get('values', {}).get('max', 0)
+          
+          error_rate = http_req_failed.get('values', {}).get('rate', 0)
+          total_requests = http_reqs.get('values', {}).get('count', 0)
+          request_rate = http_reqs.get('values', {}).get('rate', 0)
+          
+          # Generate report
+          report = f"""# Load Test Performance Report
+
+          ## Test Information
+          - **Date**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S UTC')}
+          - **Environment**: ${{ inputs.target_environment || 'staging' }}
+          - **Duration**: ${{ inputs.duration || '5' }} minutes
+          - **Concurrent Users**: ${{ inputs.concurrent_users || '1000' }}
+
+          ## Performance Metrics
+
+          ### Latency
+          | Metric | Value |
+          |--------|-------|
+          | Average | {avg_latency:.2f} ms |
+          | P50 (Median) | {p50_latency:.2f} ms |
+          | P95 | {p95_latency:.2f} ms |
+          | P99 | {p99_latency:.2f} ms |
+          | Max | {max_latency:.2f} ms |
+
+          ### Throughput
+          | Metric | Value |
+          |--------|-------|
+          | Total Requests | {total_requests:,} |
+          | Requests/Second | {request_rate:.2f} |
+          | Error Rate | {error_rate*100:.2f}% |
+
+          ## Performance Thresholds
+
+          | Threshold | Target | Actual | Status |
+          |-----------|--------|--------|--------|
+          | P95 Latency | < 500 ms | {p95_latency:.2f} ms | {'✅ PASS' if p95_latency < 500 else '❌ FAIL'} |
+          | Error Rate | < 1% | {error_rate*100:.2f}% | {'✅ PASS' if error_rate < 0.01 else '❌ FAIL'} |
+          | Throughput | > 500 req/s | {request_rate:.2f} req/s | {'✅ PASS' if request_rate > 500 else '❌ FAIL'} |
+
+          ## Summary
+
+          """
+          
+          # Determine overall status
+          passed = p95_latency < 500 and error_rate < 0.01 and request_rate > 500
+          
+          if passed:
+              report += "✅ **All performance thresholds met**\n"
+          else:
+              report += "❌ **Performance thresholds not met**\n\n"
+              if p95_latency >= 500:
+                  report += f"- P95 latency ({p95_latency:.2f} ms) exceeds threshold (500 ms)\n"
+              if error_rate >= 0.01:
+                  report += f"- Error rate ({error_rate*100:.2f}%) exceeds threshold (1%)\n"
+              if request_rate <= 500:
+                  report += f"- Throughput ({request_rate:.2f} req/s) below threshold (500 req/s)\n"
+          
+          # Write report
+          with open('performance-report.md', 'w') as f:
+              f.write(report)
+          
+          print(report)
+          
+          # Exit with error if thresholds not met
+          if not passed:
+              sys.exit(1)
+          EOF
+
+      - name: Upload performance report
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-report-${{ github.run_number }}
+          path: performance-report.md
+          retention-days: 90
+
+      - name: Comment on PR with results
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const report = fs.readFileSync('performance-report.md', 'utf8');
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: report
+            });
+
+  compare-baseline:
+    name: Compare Against Baseline
+    runs-on: ubuntu-latest
+    needs: load-test
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download current test results
+        uses: actions/download-artifact@v4
+        with:
+          name: load-test-results-${{ github.run_number }}
+          path: ./current
+
+      - name: Download baseline results
+        id: download-baseline
+        continue-on-error: true
+        run: |
+          # Try to download baseline from artifact storage or S3
+          # For this example, we'll create a mock baseline
+          mkdir -p baseline
+          echo '{"metrics":{"http_req_duration":{"values":{"p(95)":450,"avg":200}},"http_req_failed":{"values":{"rate":0.005}},"http_reqs":{"values":{"rate":550}}}}' > baseline/load-test-summary.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+
+      - name: Compare performance
+        run: |
+          python3 << 'EOF'
+          import json
+          import sys
+
+          # Load current results
+          with open('current/load-test-summary.json') as f:
+              current = json.load(f)
+
+          # Load baseline results
+          try:
+              with open('baseline/load-test-summary.json') as f:
+                  baseline = json.load(f)
+          except FileNotFoundError:
+              print("No baseline found, skipping comparison")
+              sys.exit(0)
+
+          # Extract metrics
+          current_p95 = current['metrics']['http_req_duration']['values']['p(95)']
+          baseline_p95 = baseline['metrics']['http_req_duration']['values']['p(95)']
+          
+          current_error_rate = current['metrics']['http_req_failed']['values']['rate']
+          baseline_error_rate = baseline['metrics']['http_req_failed']['values']['rate']
+          
+          current_throughput = current['metrics']['http_reqs']['values']['rate']
+          baseline_throughput = baseline['metrics']['http_reqs']['values']['rate']
+
+          # Calculate degradation
+          latency_degradation = ((current_p95 - baseline_p95) / baseline_p95) * 100 if baseline_p95 > 0 else 0
+          error_rate_change = ((current_error_rate - baseline_error_rate) / baseline_error_rate) * 100 if baseline_error_rate > 0 else 0
+          throughput_change = ((current_throughput - baseline_throughput) / baseline_throughput) * 100 if baseline_throughput > 0 else 0
+
+          # Generate comparison report
+          report = f"""# Performance Comparison Report
+
+          ## Baseline Comparison
+
+          | Metric | Baseline | Current | Change |
+          |--------|----------|---------|--------|
+          | P95 Latency | {baseline_p95:.2f} ms | {current_p95:.2f} ms | {latency_degradation:+.1f}% |
+          | Error Rate | {baseline_error_rate*100:.2f}% | {current_error_rate*100:.2f}% | {error_rate_change:+.1f}% |
+          | Throughput | {baseline_throughput:.2f} req/s | {current_throughput:.2f} req/s | {throughput_change:+.1f}% |
+
+          ## Degradation Analysis
+
+          """
+
+          # Check for significant degradation (>20%)
+          has_degradation = False
+          
+          if latency_degradation > 20:
+              report += f"⚠️ **WARNING**: P95 latency degraded by {latency_degradation:.1f}% (threshold: 20%)\n"
+              has_degradation = True
+          
+          if error_rate_change > 20:
+              report += f"⚠️ **WARNING**: Error rate increased by {error_rate_change:.1f}% (threshold: 20%)\n"
+              has_degradation = True
+          
+          if throughput_change < -20:
+              report += f"⚠️ **WARNING**: Throughput decreased by {abs(throughput_change):.1f}% (threshold: 20%)\n"
+              has_degradation = True
+          
+          if not has_degradation:
+              report += "✅ No significant performance degradation detected\n"
+
+          print(report)
+          
+          with open('comparison-report.md', 'w') as f:
+              f.write(report)
+
+          # Fail if degradation exceeds threshold
+          if has_degradation:
+              print("\n❌ Performance degradation exceeds acceptable threshold")
+              sys.exit(1)
+          EOF
+
+      - name: Upload comparison report
+        uses: actions/upload-artifact@v4
+        with:
+          name: comparison-report-${{ github.run_number }}
+          path: comparison-report.md
+          retention-days: 90
+
+      - name: Save as new baseline on success
+        if: success() && github.ref == 'refs/heads/main'
+        run: |
+          # In production, this would upload to S3 or artifact storage
+          echo "Saving current results as new baseline"
+          cp current/load-test-summary.json baseline/load-test-summary.json
+
+  notify-results:
+    name: Notify Load Test Results
+    runs-on: ubuntu-latest
+    needs: [analyze-results, compare-baseline]
+    if: always()
+    steps:
+      - name: Download performance report
+        uses: actions/download-artifact@v4
+        with:
+          name: performance-report-${{ github.run_number }}
+
+      - name: Download comparison report
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: comparison-report-${{ github.run_number }}
+
+      - name: Determine test status
+        id: status
+        run: |
+          if [ "${{ needs.analyze-results.result }}" == "success" ] && [ "${{ needs.compare-baseline.result }}" == "success" ]; then
+            echo "status=success" >> $GITHUB_OUTPUT
+            echo "color=good" >> $GITHUB_OUTPUT
+          else
+            echo "status=failure" >> $GITHUB_OUTPUT
+            echo "color=danger" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Send Slack notification
+        if: vars.SLACK_WEBHOOK_URL != ''
+        uses: slackapi/slack-github-action@v1
+        with:
+          payload: |
+            {
+              "text": "Load Test Results: ${{ steps.status.outputs.status }}",
+              "attachments": [
+                {
+                  "color": "${{ steps.status.outputs.color }}",
+                  "fields": [
+                    {
+                      "title": "Environment",
+                      "value": "${{ inputs.target_environment || 'staging' }}",
+                      "short": true
+                    },
+                    {
+                      "title": "Status",
+                      "value": "${{ steps.status.outputs.status }}",
+                      "short": true
+                    },
+                    {
+                      "title": "Duration",
+                      "value": "${{ inputs.duration || '5' }} minutes",
+                      "short": true
+                    },
+                    {
+                      "title": "Concurrent Users",
+                      "value": "${{ inputs.concurrent_users || '1000' }}",
+                      "short": true
+                    },
+                    {
+                      "title": "Report",
+                      "value": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+                      "short": false
+                    }
+                  ]
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
+
+      - name: Fail workflow if tests failed
+        if: needs.analyze-results.result == 'failure' || needs.compare-baseline.result == 'failure'
+        run: |
+          echo "Load tests failed or performance degraded beyond acceptable threshold"
+          exit 1

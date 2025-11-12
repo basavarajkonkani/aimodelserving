@@ -1,0 +1,48 @@
+{{- if and .Values.bentoml.enabled .Values.bentoml.canary.enabled .Values.istio.enabled }}
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-bentoml
+  labels:
+    {{- include "ml-platform.bentoml.labels" . | nindent 4 }}
+spec:
+  hosts:
+    - {{ include "ml-platform.fullname" . }}-bentoml
+  http:
+    # Route for manual canary testing with header
+    - match:
+        - headers:
+            x-canary:
+              exact: "true"
+      route:
+        - destination:
+            host: {{ include "ml-platform.fullname" . }}-bentoml
+            subset: canary
+          weight: 100
+    # Default traffic split
+    - route:
+        - destination:
+            host: {{ include "ml-platform.fullname" . }}-bentoml
+            subset: stable
+          weight: {{ .Values.bentoml.canary.stableWeight }}
+        - destination:
+            host: {{ include "ml-platform.fullname" . }}-bentoml
+            subset: canary
+          weight: {{ .Values.bentoml.canary.canaryWeight }}
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-bentoml
+  labels:
+    {{- include "ml-platform.bentoml.labels" . | nindent 4 }}
+spec:
+  host: {{ include "ml-platform.fullname" . }}-bentoml
+  subsets:
+    - name: stable
+      labels:
+        track: stable
+    - name: canary
+      labels:
+        track: canary
+{{- end }}

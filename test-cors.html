@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CORS Test - AI Model Serving</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            margin-top: 0;
+        }
+        button {
+            background: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            margin: 5px;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .result {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 12px;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+        .success {
+            background: #d4edda;
+            border: 1px solid #c3e6cb;
+            color: #155724;
+        }
+        .error {
+            background: #f8d7da;
+            border: 1px solid #f5c6cb;
+            color: #721c24;
+        }
+        .info {
+            background: #d1ecf1;
+            border: 1px solid #bee5eb;
+            color: #0c5460;
+        }
+        .test-section {
+            margin: 20px 0;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 4px;
+        }
+        .test-section h3 {
+            margin-top: 0;
+            color: #495057;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔧 CORS Configuration Test</h1>
+        <p>This page tests if CORS is properly configured for the AI Model Serving backend.</p>
+        
+        <div class="test-section">
+            <h3>Test 1: Health Check (No CORS needed)</h3>
+            <button onclick="testHealth()">Test Health Endpoint</button>
+            <div id="health-result"></div>
+        </div>
+
+        <div class="test-section">
+            <h3>Test 2: CORS Preflight (OPTIONS)</h3>
+            <button onclick="testPreflight()">Test OPTIONS Request</button>
+            <div id="preflight-result"></div>
+        </div>
+
+        <div class="test-section">
+            <h3>Test 3: API Request with CORS</h3>
+            <button onclick="testUsers()">Test /api/users (No Auth)</button>
+            <div id="users-result"></div>
+        </div>
+
+        <div class="test-section">
+            <h3>Test 4: Authenticated Request</h3>
+            <input type="text" id="username" placeholder="Username" value="admin" style="padding: 8px; margin: 5px;">
+            <input type="password" id="password" placeholder="Password" value="admin123" style="padding: 8px; margin: 5px;">
+            <br>
+            <button onclick="testLogin()">Login</button>
+            <button onclick="testUsersAuth()" id="auth-test-btn" disabled>Test /api/users (With Auth)</button>
+            <div id="auth-result"></div>
+        </div>
+
+        <div class="test-section">
+            <h3>Instructions</h3>
+            <ol>
+                <li>Open this file by serving it from localhost:3000 or 5173</li>
+                <li>Or open it directly (file://) - CORS will fail as expected</li>
+                <li>Run tests above to verify CORS configuration</li>
+                <li>Check browser console for detailed error messages</li>
+            </ol>
+            <p><strong>Expected Results:</strong></p>
+            <ul>
+                <li>✅ Health check should work (no CORS needed)</li>
+                <li>✅ OPTIONS request should return CORS headers</li>
+                <li>✅ /api/users should return 403 (CORS working, but not authenticated)</li>
+                <li>✅ After login, authenticated request should return user list</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:8000';
+        let authToken = null;
+
+        function showResult(elementId, message, type = 'info') {
+            const element = document.getElementById(elementId);
+            element.className = `result ${type}`;
+            element.textContent = message;
+        }
+
+        async function testHealth() {
+            showResult('health-result', 'Testing...', 'info');
+            try {
+                const response = await fetch(`${API_BASE}/health`);
+                const data = await response.json();
+                showResult('health-result', 
+                    `✅ Success!\nStatus: ${response.status}\nResponse: ${JSON.stringify(data, null, 2)}`,
+                    'success'
+                );
+            } catch (error) {
+                showResult('health-result', 
+                    `❌ Error: ${error.message}\n\nThis might be a network issue, not CORS.`,
+                    'error'
+                );
+            }
+        }
+
+        async function testPreflight() {
+            showResult('preflight-result', 'Testing OPTIONS request...', 'info');
+            try {
+                const response = await fetch(`${API_BASE}/api/users`, {
+                    method: 'OPTIONS',
+                    headers: {
+                        'Origin': window.location.origin,
+                        'Access-Control-Request-Method': 'GET'
+                    }
+                });
+                
+                const corsHeaders = {
+                    'access-control-allow-origin': response.headers.get('access-control-allow-origin'),
+                    'access-control-allow-methods': response.headers.get('access-control-allow-methods'),
+                    'access-control-allow-credentials': response.headers.get('access-control-allow-credentials')
+                };
+
+                showResult('preflight-result', 
+                    `✅ CORS Headers Present!\nStatus: ${response.status}\n\nCORS Headers:\n${JSON.stringify(corsHeaders, null, 2)}`,
+                    'success'
+                );
+            } catch (error) {
+                showResult('preflight-result', 
+                    `❌ CORS Error: ${error.message}\n\nThis means CORS is NOT configured correctly.\nCheck backend configuration.`,
+                    'error'
+                );
+            }
+        }
+
+        async function testUsers() {
+            showResult('users-result', 'Testing /api/users without authentication...', 'info');
+            try {
+                const response = await fetch(`${API_BASE}/api/users`, {
+                    method: 'GET',
+                    headers: {
+                        'Origin': window.location.origin
+                    }
+                });
+
+                if (response.status === 403) {
+                    showResult('users-result', 
+                        `✅ CORS is working!\nStatus: 403 Forbidden (expected - not authenticated)\n\nThis means:\n- CORS headers are present\n- Request reached the backend\n- Authentication is required (as expected)`,
+                        'success'
+                    );
+                } else {
+                    const data = await response.text();
+                    showResult('users-result', 
+                        `Status: ${response.status}\nResponse: ${data}`,
+                        response.ok ? 'success' : 'error'
+                    );
+                }
+            } catch (error) {
+                if (error.message.includes('CORS')) {
+                    showResult('users-result', 
+                        `❌ CORS Error: ${error.message}\n\nCORS is NOT working. Clear browser cache:\n- Chrome: Cmd+Shift+R (Mac) or Ctrl+Shift+F5 (Windows)\n- Or open in Incognito mode`,
+                        'error'
+                    );
+                } else {
+                    showResult('users-result', 
+                        `❌ Error: ${error.message}`,
+                        'error'
+                    );
+                }
+            }
+        }
+
+        async function testLogin() {
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            
+            showResult('auth-result', 'Logging in...', 'info');
+            try {
+                const response = await fetch(`${API_BASE}/api/auth/login`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Origin': window.location.origin
+                    },
+                    body: JSON.stringify({ username, password })
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    authToken = data.access_token;
+                    document.getElementById('auth-test-btn').disabled = false;
+                    showResult('auth-result', 
+                        `✅ Login successful!\nToken: ${authToken.substring(0, 20)}...\n\nYou can now test authenticated requests.`,
+                        'success'
+                    );
+                } else {
+                    const error = await response.json();
+                    showResult('auth-result', 
+                        `❌ Login failed\nStatus: ${response.status}\nError: ${JSON.stringify(error, null, 2)}`,
+                        'error'
+                    );
+                }
+            } catch (error) {
+                showResult('auth-result', 
+                    `❌ Error: ${error.message}`,
+                    'error'
+                );
+            }
+        }
+
+        async function testUsersAuth() {
+            if (!authToken) {
+                showResult('auth-result', '❌ Please login first', 'error');
+                return;
+            }
+
+            showResult('auth-result', 'Testing authenticated request...', 'info');
+            try {
+                const response = await fetch(`${API_BASE}/api/users`, {
+                    method: 'GET',
+                    headers: {
+                        'Authorization': `Bearer ${authToken}`,
+                        'Origin': window.location.origin
+                    }
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    showResult('auth-result', 
+                        `✅ Success! Got ${data.length} users\n\nResponse:\n${JSON.stringify(data, null, 2)}`,
+                        'success'
+                    );
+                } else {
+                    const error = await response.text();
+                    showResult('auth-result', 
+                        `❌ Request failed\nStatus: ${response.status}\nError: ${error}`,
+                        'error'
+                    );
+                }
+            } catch (error) {
+                showResult('auth-result', 
+                    `❌ Error: ${error.message}`,
+                    'error'
+                );
+            }
+        }
+
+        // Show current origin
+        window.addEventListener('load', () => {
+            console.log('Current origin:', window.location.origin);
+            console.log('API base:', API_BASE);
+            console.log('');
+            console.log('If origin is "file://", CORS will fail (expected).');
+            console.log('Serve this file from http://localhost:3000 or http://localhost:5173');
+        });
+    </script>
+</body>
+</html>

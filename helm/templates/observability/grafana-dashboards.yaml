@@ -1,0 +1,289 @@
+{{- if .Values.observability.grafana.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-grafana-dashboards
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app: grafana
+data:
+  service-overview.json: |
+    {
+      "dashboard": {
+        "title": "Service Overview",
+        "tags": ["ml-platform", "overview"],
+        "timezone": "browser",
+        "panels": [
+          {
+            "id": 1,
+            "title": "Request Rate",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+            "targets": [
+              {
+                "expr": "sum(rate(http_requests_total[5m])) by (app)",
+                "legendFormat": "{{app}}"
+              }
+            ],
+            "yaxes": [
+              {"format": "reqps", "label": "Requests/sec"},
+              {"format": "short"}
+            ]
+          },
+          {
+            "id": 2,
+            "title": "Error Rate",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+            "targets": [
+              {
+                "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m])) by (app) / sum(rate(http_requests_total[5m])) by (app)",
+                "legendFormat": "{{app}}"
+              }
+            ],
+            "yaxes": [
+              {"format": "percentunit", "label": "Error Rate"},
+              {"format": "short"}
+            ]
+          },
+          {
+            "id": 3,
+            "title": "Request Latency (P95)",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+            "targets": [
+              {
+                "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, app))",
+                "legendFormat": "{{app}} p95"
+              }
+            ],
+            "yaxes": [
+              {"format": "s", "label": "Latency"},
+              {"format": "short"}
+            ]
+          },
+          {
+            "id": 4,
+            "title": "Active Pods",
+            "type": "stat",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+            "targets": [
+              {
+                "expr": "count(kube_pod_status_phase{phase=\"Running\", pod=~\".*backend.*|.*bentoml.*\"}) by (pod)",
+                "legendFormat": "{{pod}}"
+              }
+            ]
+          }
+        ],
+        "refresh": "10s",
+        "time": {"from": "now-1h", "to": "now"}
+      }
+    }
+  
+  model-performance.json: |
+    {
+      "dashboard": {
+        "title": "Model Performance",
+        "tags": ["ml-platform", "models"],
+        "timezone": "browser",
+        "panels": [
+          {
+            "id": 1,
+            "title": "Inference Latency by Model",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+            "targets": [
+              {
+                "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{endpoint=~\".*predict.*\"}[5m])) by (le, model_name))",
+                "legendFormat": "{{model_name}} p95"
+              }
+            ],
+            "yaxes": [
+              {"format": "s", "label": "Latency"},
+              {"format": "short"}
+            ]
+          },
+          {
+            "id": 2,
+            "title": "Request Count per Model",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+            "targets": [
+              {
+                "expr": "sum(rate(http_requests_total{endpoint=~\".*predict.*\"}[5m])) by (model_name)",
+                "legendFormat": "{{model_name}}"
+              }
+            ],
+            "yaxes": [
+              {"format": "reqps", "label": "Requests/sec"},
+              {"format": "short"}
+            ]
+          },
+          {
+            "id": 3,
+            "title": "Error Rate per Model",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+            "targets": [
+              {
+                "expr": "sum(rate(http_requests_total{endpoint=~\".*predict.*\", status=~\"5..\"}[5m])) by (model_name) / sum(rate(http_requests_total{endpoint=~\".*predict.*\"}[5m])) by (model_name)",
+                "legendFormat": "{{model_name}}"
+              }
+            ],
+            "yaxes": [
+              {"format": "percentunit", "label": "Error Rate"},
+              {"format": "short"}
+            ]
+          },
+          {
+            "id": 4,
+            "title": "Model Loading Time",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+            "targets": [
+              {
+                "expr": "bentoml_model_loading_duration_seconds",
+                "legendFormat": "{{model_name}}"
+              }
+            ],
+            "yaxes": [
+              {"format": "s", "label": "Loading Time"},
+              {"format": "short"}
+            ]
+          }
+        ],
+        "refresh": "10s",
+        "time": {"from": "now-1h", "to": "now"}
+      }
+    }
+  
+  infrastructure.json: |
+    {
+      "dashboard": {
+        "title": "Infrastructure Metrics",
+        "tags": ["ml-platform", "infrastructure"],
+        "timezone": "browser",
+        "panels": [
+          {
+            "id": 1,
+            "title": "CPU Usage",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+            "targets": [
+              {
+                "expr": "sum(rate(container_cpu_usage_seconds_total{pod=~\".*backend.*|.*bentoml.*\"}[5m])) by (pod)",
+                "legendFormat": "{{pod}}"
+              }
+            ],
+            "yaxes": [
+              {"format": "percentunit", "label": "CPU Usage"},
+              {"format": "short"}
+            ]
+          },
+          {
+            "id": 2,
+            "title": "Memory Usage",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+            "targets": [
+              {
+                "expr": "sum(container_memory_working_set_bytes{pod=~\".*backend.*|.*bentoml.*\"}) by (pod)",
+                "legendFormat": "{{pod}}"
+              }
+            ],
+            "yaxes": [
+              {"format": "bytes", "label": "Memory"},
+              {"format": "short"}
+            ]
+          },
+          {
+            "id": 3,
+            "title": "Pod Count",
+            "type": "stat",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+            "targets": [
+              {
+                "expr": "count(kube_pod_status_phase{phase=\"Running\"}) by (namespace)",
+                "legendFormat": "{{namespace}}"
+              }
+            ]
+          },
+          {
+            "id": 4,
+            "title": "Network I/O",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+            "targets": [
+              {
+                "expr": "sum(rate(container_network_receive_bytes_total{pod=~\".*backend.*|.*bentoml.*\"}[5m])) by (pod)",
+                "legendFormat": "{{pod}} rx"
+              },
+              {
+                "expr": "sum(rate(container_network_transmit_bytes_total{pod=~\".*backend.*|.*bentoml.*\"}[5m])) by (pod)",
+                "legendFormat": "{{pod}} tx"
+              }
+            ],
+            "yaxes": [
+              {"format": "Bps", "label": "Bytes/sec"},
+              {"format": "short"}
+            ]
+          }
+        ],
+        "refresh": "10s",
+        "time": {"from": "now-1h", "to": "now"}
+      }
+    }
+  
+  distributed-tracing.json: |
+    {
+      "dashboard": {
+        "title": "Distributed Tracing",
+        "tags": ["ml-platform", "tracing"],
+        "timezone": "browser",
+        "panels": [
+          {
+            "id": 1,
+            "title": "Service Dependency Graph",
+            "type": "nodeGraph",
+            "gridPos": {"h": 12, "w": 24, "x": 0, "y": 0},
+            "targets": [
+              {
+                "expr": "sum(rate(traces_spanmetrics_calls_total[5m])) by (service_name, span_name)",
+                "legendFormat": "{{service_name}} -> {{span_name}}"
+              }
+            ]
+          },
+          {
+            "id": 2,
+            "title": "Trace Duration Distribution",
+            "type": "heatmap",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
+            "targets": [
+              {
+                "expr": "sum(rate(traces_spanmetrics_latency_bucket[5m])) by (le)",
+                "legendFormat": "{{le}}"
+              }
+            ]
+          },
+          {
+            "id": 3,
+            "title": "Spans per Service",
+            "type": "graph",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
+            "targets": [
+              {
+                "expr": "sum(rate(traces_spanmetrics_calls_total[5m])) by (service_name)",
+                "legendFormat": "{{service_name}}"
+              }
+            ],
+            "yaxes": [
+              {"format": "ops", "label": "Spans/sec"},
+              {"format": "short"}
+            ]
+          }
+        ],
+        "refresh": "10s",
+        "time": {"from": "now-1h", "to": "now"}
+      }
+    }
+{{- end }}

@@ -1,0 +1,39 @@
+{{- if and .Values.redis.enabled (not .Values.redis.external) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-redis-master
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
+spec:
+  type: ClusterIP
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+      protocol: TCP
+  selector:
+    {{- include "ml-platform.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-redis-headless
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
+spec:
+  type: ClusterIP
+  clusterIP: None
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+      protocol: TCP
+  selector:
+    {{- include "ml-platform.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
+{{- end }}

@@ -1,0 +1,41 @@
+{{- if .Values.observability.grafana.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-grafana-datasources
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app: grafana
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        access: proxy
+        url: http://{{ include "ml-platform.fullname" . }}-prometheus:9090
+        isDefault: true
+        editable: true
+        jsonData:
+          timeInterval: 15s
+      
+      - name: Loki
+        type: loki
+        access: proxy
+        url: http://{{ include "ml-platform.fullname" . }}-loki:3100
+        editable: true
+        jsonData:
+          maxLines: 1000
+      
+      - name: Tempo
+        type: tempo
+        access: proxy
+        url: http://{{ include "ml-platform.fullname" . }}-tempo:3200
+        editable: true
+        jsonData:
+          tracesToLogs:
+            datasourceUid: loki
+            tags: ['trace_id']
+          serviceMap:
+            datasourceUid: prometheus
+{{- end }}

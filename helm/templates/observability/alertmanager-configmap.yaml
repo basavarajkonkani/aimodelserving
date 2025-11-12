@@ -1,0 +1,25 @@
+{{- if .Values.observability.alertmanager.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-alertmanager-config
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app: alertmanager
+data:
+  alertmanager.yml: |
+    global:
+      resolve_timeout: {{ .Values.observability.alertmanager.config.global.resolve_timeout }}
+    
+    route:
+      group_by: {{ toJson .Values.observability.alertmanager.config.route.group_by }}
+      group_wait: {{ .Values.observability.alertmanager.config.route.group_wait }}
+      group_interval: {{ .Values.observability.alertmanager.config.route.group_interval }}
+      repeat_interval: {{ .Values.observability.alertmanager.config.route.repeat_interval }}
+      receiver: {{ .Values.observability.alertmanager.config.route.receiver | quote }}
+      routes:
+        {{- toYaml .Values.observability.alertmanager.config.route.routes | nindent 8 }}
+    
+    receivers:
+      {{- toYaml .Values.observability.alertmanager.config.receivers | nindent 6 }}
+{{- end }}

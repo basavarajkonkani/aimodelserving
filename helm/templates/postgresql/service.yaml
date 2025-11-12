@@ -1,0 +1,39 @@
+{{- if and .Values.postgresql.enabled (not .Values.postgresql.external) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-postgresql
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: postgresql
+      protocol: TCP
+  selector:
+    {{- include "ml-platform.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-postgresql-headless
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+spec:
+  type: ClusterIP
+  clusterIP: None
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: postgresql
+      protocol: TCP
+  selector:
+    {{- include "ml-platform.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+{{- end }}

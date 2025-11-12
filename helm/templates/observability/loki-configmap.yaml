@@ -1,0 +1,37 @@
+{{- if .Values.observability.loki.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-loki-config
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app: loki
+data:
+  loki.yaml: |
+    auth_enabled: {{ .Values.observability.loki.config.auth_enabled }}
+    
+    server:
+      http_listen_port: {{ .Values.observability.loki.config.server.http_listen_port }}
+    
+    ingester:
+      lifecycler:
+        ring:
+          kvstore:
+            store: {{ .Values.observability.loki.config.ingester.lifecycler.ring.kvstore.store }}
+          replication_factor: {{ .Values.observability.loki.config.ingester.lifecycler.ring.replication_factor }}
+      chunk_idle_period: {{ .Values.observability.loki.config.ingester.chunk_idle_period }}
+      chunk_retain_period: {{ .Values.observability.loki.config.ingester.chunk_retain_period }}
+    
+    schema_config:
+      configs:
+        {{- toYaml .Values.observability.loki.config.schema_config.configs | nindent 8 }}
+    
+    storage_config:
+      {{- toYaml .Values.observability.loki.config.storage_config | nindent 6 }}
+    
+    limits_config:
+      retention_period: {{ .Values.observability.loki.config.limits_config.retention_period }}
+      enforce_metric_name: {{ .Values.observability.loki.config.limits_config.enforce_metric_name }}
+      reject_old_samples: {{ .Values.observability.loki.config.limits_config.reject_old_samples }}
+      reject_old_samples_max_age: {{ .Values.observability.loki.config.limits_config.reject_old_samples_max_age }}
+{{- end }}

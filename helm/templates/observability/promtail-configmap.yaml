@@ -1,0 +1,45 @@
+{{- if .Values.observability.promtail.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-promtail-config
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app: promtail
+data:
+  promtail.yaml: |
+    server:
+      http_listen_port: 9080
+    
+    positions:
+      filename: /tmp/positions.yaml
+    
+    clients:
+      - url: http://{{ include "ml-platform.fullname" . }}-loki:3100/loki/api/v1/push
+    
+    scrape_configs:
+      - job_name: kubernetes-pods
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          # Extract app label
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            target_label: app
+          # Extract namespace
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          # Extract pod name
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          # Extract container name
+          - source_labels: [__meta_kubernetes_pod_container_name]
+            target_label: container
+          # Extract node name
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node
+          # Set path to log file
+          - source_labels: [__meta_kubernetes_pod_uid, __meta_kubernetes_pod_container_name]
+            target_label: __path__
+            separator: /
+            replacement: /var/log/pods/*$1/*.log
+{{- end }}

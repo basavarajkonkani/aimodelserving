@@ -1,0 +1,32 @@
+{{- if and .Values.bentoml.enabled .Values.bentoml.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-bentoml
+  labels:
+    {{- include "ml-platform.bentoml.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "ml-platform.fullname" . }}-bentoml
+  minReplicas: {{ .Values.bentoml.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.bentoml.autoscaling.maxReplicas }}
+  metrics:
+    {{- if .Values.bentoml.autoscaling.customMetrics }}
+    {{- toYaml .Values.bentoml.autoscaling.customMetrics | nindent 4 }}
+    {{- else }}
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+    {{- end }}
+{{- end }}

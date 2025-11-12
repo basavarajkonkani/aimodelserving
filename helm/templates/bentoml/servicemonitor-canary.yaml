@@ -1,0 +1,24 @@
+{{- if and .Values.bentoml.enabled .Values.bentoml.canary.enabled .Values.observability.prometheus.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-bentoml-canary
+  labels:
+    {{- include "ml-platform.bentoml.labels" . | nindent 4 }}
+    track: canary
+spec:
+  selector:
+    matchLabels:
+      {{- include "ml-platform.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: bentoml
+      track: canary
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_label_track]
+          targetLabel: deployment_track
+        - sourceLabels: [__meta_kubernetes_pod_label_version]
+          targetLabel: model_version
+{{- end }}

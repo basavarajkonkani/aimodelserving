@@ -1,0 +1,65 @@
+{{- if .Values.observability.promtail.enabled }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-promtail
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app: promtail
+spec:
+  selector:
+    matchLabels:
+      {{- include "ml-platform.selectorLabels" . | nindent 6 }}
+      app: promtail
+  template:
+    metadata:
+      labels:
+        {{- include "ml-platform.selectorLabels" . | nindent 8 }}
+        app: promtail
+    spec:
+      serviceAccountName: {{ include "ml-platform.serviceAccountName" . }}
+      containers:
+        - name: promtail
+          image: "{{ .Values.observability.promtail.image.repository }}:{{ .Values.observability.promtail.image.tag }}"
+          imagePullPolicy: {{ .Values.observability.promtail.image.pullPolicy }}
+          args:
+            - -config.file=/etc/promtail/promtail.yaml
+          ports:
+            - name: http
+              containerPort: 9080
+              protocol: TCP
+          env:
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            {{- toYaml .Values.observability.promtail.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/promtail
+            - name: positions
+              mountPath: /tmp
+            - name: pods
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: containers
+              mountPath: /var/lib/docker/containers
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "ml-platform.fullname" . }}-promtail-config
+        - name: positions
+          hostPath:
+            path: /tmp/promtail
+        - name: pods
+          hostPath:
+            path: /var/log/pods
+        - name: containers
+          hostPath:
+            path: /var/lib/docker/containers
+      tolerations:
+        - effect: NoSchedule
+          operator: Exists
+{{- end }}

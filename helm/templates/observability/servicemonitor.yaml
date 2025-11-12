@@ -1,0 +1,39 @@
+{{- if .Values.observability.prometheus.enabled }}
+# ServiceMonitor for Backend
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-backend
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app: backend
+spec:
+  selector:
+    matchLabels:
+      {{- include "ml-platform.selectorLabels" . | nindent 6 }}
+      app: backend
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+---
+# ServiceMonitor for BentoML
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-bentoml
+  labels:
+    {{- include "ml-platform.labels" . | nindent 4 }}
+    app: bentoml
+spec:
+  selector:
+    matchLabels:
+      {{- include "ml-platform.selectorLabels" . | nindent 6 }}
+      app: bentoml
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+{{- end }}

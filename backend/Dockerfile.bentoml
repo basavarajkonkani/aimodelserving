@@ -1,0 +1,24 @@
+# BentoML Service Dockerfile Template
+# This template is used to create Docker images for deployed BentoML services
+
+FROM python:3.11-slim
+
+WORKDIR /bento
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    gcc \
+    g++ \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy BentoML service files
+COPY . .
+
+# Install Python dependencies
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Expose BentoML default port
+EXPOSE 3000
+
+# Run BentoML service
+CMD ["bentoml", "serve", "service:svc", "--host", "0.0.0.0", "--port", "3000"]

@@ -1,0 +1,98 @@
+# Staging environment overrides
+
+frontend:
+  replicaCount: 1
+  image:
+    tag: staging
+  autoscaling:
+    minReplicas: 1
+    maxReplicas: 3
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+backend:
+  replicaCount: 2
+  image:
+    tag: staging
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 5
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+  config:
+    logLevel: DEBUG
+    storageType: local
+
+bentoml:
+  replicaCount: 1
+  image:
+    tag: staging
+  autoscaling:
+    minReplicas: 1
+    maxReplicas: 5
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+  gpu:
+    enabled: false
+
+postgresql:
+  primary:
+    persistence:
+      size: 10Gi
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+
+redis:
+  master:
+    persistence:
+      size: 4Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 512Mi
+
+ingress:
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-staging
+  hosts:
+    - host: staging-app.mlplatform.com
+      paths:
+        - path: /
+          pathType: Prefix
+          service: frontend
+    - host: staging-api.mlplatform.com
+      paths:
+        - path: /
+          pathType: Prefix
+          service: backend
+  tls:
+    - secretName: ml-platform-staging-tls
+      hosts:
+        - staging-app.mlplatform.com
+        - staging-api.mlplatform.com
+
+config:
+  storageType: local

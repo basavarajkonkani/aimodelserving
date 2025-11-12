@@ -1,0 +1,134 @@
+{{- if .Values.backend.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ml-platform.fullname" . }}-backend
+  labels:
+    {{- include "ml-platform.backend.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.backend.autoscaling.enabled }}
+  replicas: {{ .Values.backend.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "ml-platform.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: backend
+  template:
+    metadata:
+      labels:
+        {{- include "ml-platform.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: backend
+        app: backend
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "ml-platform.serviceAccountName" . }}
+      containers:
+        - name: backend
+          image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.backend.service.targetPort }}
+              protocol: TCP
+          env:
+            - name: DATABASE_URL
+              value: "postgresql://{{ .Values.postgresql.auth.username }}:$(POSTGRES_PASSWORD)@{{ .Values.config.databaseHost }}:{{ .Values.config.databasePort }}/{{ .Values.postgresql.auth.database }}"
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ml-platform.fullname" . }}-secrets
+                  key: postgres-password
+            - name: REDIS_URL
+              value: "redis://:$(REDIS_PASSWORD)@{{ .Values.config.redisHost }}:{{ .Values.config.redisPort }}/0"
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ml-platform.fullname" . }}-secrets
+                  key: redis-password
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ml-platform.fullname" . }}-secrets
+                  key: jwt-secret
+            - name: STORAGE_TYPE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "ml-platform.fullname" . }}-config
+                  key: storage-type
+            - name: AWS_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "ml-platform.fullname" . }}-config
+                  key: aws-region
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ml-platform.fullname" . }}-secrets
+                  key: aws-access-key-id
+                  optional: true
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ml-platform.fullname" . }}-secrets
+                  key: aws-secret-access-key
+                  optional: true
+            - name: S3_BUCKET_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ml-platform.fullname" . }}-secrets
+                  key: s3-bucket-name
+            - name: LOG_LEVEL
+              value: {{ .Values.backend.config.logLevel | quote }}
+            - name: JWT_EXPIRATION_HOURS
+              value: {{ .Values.backend.config.jwtExpirationHours | quote }}
+            - name: MAX_MODEL_SIZE_GB
+              value: {{ .Values.backend.config.maxModelSizeGB | quote }}
+            - name: INFERENCE_TIMEOUT_SECONDS
+              value: {{ .Values.backend.config.inferenceTimeoutSeconds | quote }}
+            - name: OAUTH_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ml-platform.fullname" . }}-secrets
+                  key: oauth-client-id
+                  optional: true
+            - name: OAUTH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ml-platform.fullname" . }}-secrets
+                  key: oauth-client-secret
+                  optional: true
+            {{- if .Values.observability.tempo.enabled }}
+            - name: OTEL_ENABLED
+              value: "true"
+            - name: OTEL_SERVICE_NAME
+              value: "ml-platform-backend"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://{{ include "ml-platform.fullname" . }}-tempo:4317"
+            {{- else }}
+            - name: OTEL_ENABLED
+              value: "false"
+            {{- end }}
+            - name: LOG_FORMAT
+              value: "json"
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.backend.healthCheck.liveness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.backend.healthCheck.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.backend.healthCheck.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.backend.healthCheck.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.backend.healthCheck.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.backend.healthCheck.readiness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.backend.healthCheck.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.backend.healthCheck.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.backend.healthCheck.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.backend.healthCheck.readiness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+{{- end }}
